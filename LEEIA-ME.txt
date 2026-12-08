@@ -1,0 +1,9 @@
+Velocímetro GPS
+
+Como usar:
+1. Hospede a pasta em um servidor HTTPS (GitHub Pages, Netlify, Vercel, etc.).
+   A geolocalização do navegador só funciona em HTTPS ou em localhost.
+   Abrir o index.html direto do arquivo (file://) pode bloquear o GPS.
+2. Abra o endereço no celular, toque em Iniciar e aceite a permissão de localização.
+
+Para testar no computador:  python3 -m http.server 8000  e abra http://localhost:8000

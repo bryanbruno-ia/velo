@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Velocímetro GPS</title>
+<meta name="claude:search" content="Velocímetro digital que mede a velocidade real por GPS usando a API Geolocation do navegador. Mostra km/h em um mostrador circular, velocidade máxima e média, distância e tempo, com botões para iniciar, pausar e reiniciar. Visual escuro em azul-marinho com detalhes em azul elétrico, parecido com um painel de carro.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#060a14">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@300;400;600&display=swap">
+<style>
+  :root {
+    --bg: #060a14;
+    --surface: #0c1322;
+    --line: #1a2540;
+    --text: #eef3ff;
+    --muted: #7f8bab;
+    --accent: #2f7bff;
+    --accent-glow: rgba(47, 123, 255, .45);
+    --ok: #2f7bff;
+    --warn: #e6a23c;
+    --bad: #e5484d;
+    --font: "Sora", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    color-scheme: dark;
+    box-sizing: border-box;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  *, *::before, *::after { box-sizing: inherit; margin: 0; }
+  html { height: 100%; scroll-padding-top: env(safe-area-inset-top, 0px); }
+  body {
+    min-height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: clamp(14px, 3vh, 28px);
+    padding: 20px 16px;
+    background: radial-gradient(120% 80% at 50% 0%, #0d1a36 0%, var(--bg) 60%);
+    background-color: var(--bg);
+    color: var(--text);
+    font-family: var(--font);
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Status do GPS */
+  .status {
+    display: inline-flex; align-items: center; gap: 10px;
+    padding: 8px 16px; border: 1px solid var(--line); border-radius: 999px;
+    background: var(--surface); color: var(--muted); font-size: .8rem;
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); transition: background .4s, box-shadow .4s; }
+  .status[data-kind="ok"] .dot { background: var(--ok); box-shadow: 0 0 10px var(--accent-glow); }
+  .status[data-kind="warn"] .dot { background: var(--warn); }
+  .status[data-kind="bad"] .dot { background: var(--bad); }
+  .status[data-kind="search"] .dot { background: var(--warn); animation: pulse 1.4s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .3; } }
+
+  /* Mostrador */
+  .gauge {
+    position: relative;
+    width: min(92vw, 64vh, 460px);
+    aspect-ratio: 400 / 310;
+    container-type: inline-size;
+  }
+  .gauge svg { width: 100%; height: 100%; display: block; overflow: visible; }
+  .track { fill: none; stroke: var(--line); stroke-width: 10; stroke-linecap: round; }
+  .progress {
+    fill: none; stroke: var(--accent); stroke-width: 10; stroke-linecap: round;
+    filter: drop-shadow(0 0 8px var(--accent-glow));
+    transition: opacity .3s;
+  }
+  .tip { fill: #fff; filter: drop-shadow(0 0 6px var(--accent)); transition: opacity .3s; }
+  .tick { stroke: var(--line); stroke-width: 2; }
+  .tick.major { stroke: #3a4a70; }
+  .label { fill: var(--muted); font-size: 13px; font-family: var(--font); text-anchor: middle; dominant-baseline: central; }
+  .readout {
+    position: absolute; left: 0; right: 0; top: 56.5%;
+    transform: translateY(-50%);
+    display: flex; flex-direction: column; align-items: center;
+    pointer-events: none;
+  }
+  .speed {
+    font-size: 5rem;
+    font-size: clamp(3.5rem, 31cqw, 9rem);
+    font-weight: 300; line-height: 1; letter-spacing: -.03em;
+    font-variant-numeric: tabular-nums;
+  }
+  .unit { margin-top: .4em; color: var(--accent); font-size: .95rem; font-weight: 600; letter-spacing: .12em; }
+
+  /* Estatísticas */
+  .stats {
+    width: min(100%, 520px);
+    display: grid; grid-template-columns: repeat(4, 1fr);
+    border: 1px solid var(--line); border-radius: 18px; background: var(--surface);
+  }
+  .stat { padding: 14px 8px; text-align: center; }
+  .stat + .stat { border-left: 1px solid var(--line); }
+  .stat dt { color: var(--muted); font-size: .72rem; }
+  .stat dd { margin-top: 6px; font-size: 1.15rem; font-weight: 400; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .stat small { color: var(--muted); font-size: .7rem; margin-left: 2px; }
+
+  /* Controles */
+  .controls { display: flex; gap: 12px; width: min(100%, 520px); }
+  button {
+    flex: 1; min-height: 52px; padding: 0 20px;
+    font: 600 1rem var(--font); border-radius: 14px; cursor: pointer;
+    transition: transform .15s, background .25s, border-color .25s, opacity .25s;
+  }
+  button:active:not(:disabled) { transform: scale(.97); }
+  button:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+  .primary { flex: 2; border: 0; background: var(--accent); color: #fff; box-shadow: 0 6px 24px -8px var(--accent-glow); }
+  .primary:hover { background: #4a8dff; }
+  .primary.running { background: transparent; border: 1px solid var(--accent); color: var(--accent); box-shadow: none; }
+  .secondary { border: 1px solid var(--line); background: transparent; color: var(--text); }
+  .secondary:hover:not(:disabled) { border-color: #3a4a70; }
+  button:disabled { opacity: .35; cursor: default; }
+
+  @media (max-width: 420px) {
+    .stats { grid-template-columns: repeat(2, 1fr); }
+    .stat:nth-child(3) { border-left: 0; }
+    .stat:nth-child(n+3) { border-top: 1px solid var(--line); }
+  }
+  /* Celular deitado: mostrador à esquerda, informações à direita */
+  @media (orientation: landscape) and (max-height: 520px) {
+    body {
+      display: grid; grid-template-columns: auto minmax(280px, 400px);
+      grid-template-areas: "gauge status" "gauge stats" "gauge controls";
+      align-content: center; justify-content: center; align-items: center;
+      column-gap: clamp(20px, 5vw, 56px); row-gap: 14px;
+    }
+    .gauge { grid-area: gauge; width: min(52vw, 88vh); }
+    .status { grid-area: status; justify-self: center; }
+    .stats { grid-area: stats; width: 100%; }
+    .controls { grid-area: controls; width: 100%; }
+    button { min-height: 46px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
+</style>
+</head>
+<body>
+
+<div class="status" id="status" data-kind="off" role="status" aria-live="polite">
+  <span class="dot"></span><span id="statusText">GPS desligado</span>
+</div>
+
+<main class="gauge" aria-label="Velocímetro">
+  <svg viewBox="0 25 400 310" aria-hidden="true">
+    <g id="ticks"></g>
+    <circle class="track" id="track" cx="200" cy="200" r="160" transform="rotate(135 200 200)"/>
+    <circle class="progress" id="progress" cx="200" cy="200" r="160" transform="rotate(135 200 200)"/>
+    <circle class="tip" id="tip" r="4"/>
+  </svg>
+  <div class="readout">
+    <div class="speed" id="speed">0</div>
+    <div class="unit">km/h</div>
+  </div>
+</main>
+
+<dl class="stats">
+  <div class="stat"><dt>Tempo</dt><dd id="time">00:00</dd></div>
+  <div class="stat"><dt>Distância</dt><dd><span id="dist">0,00</span><small>km</small></dd></div>
+  <div class="stat"><dt>Máxima</dt><dd><span id="max">0</span><small>km/h</small></dd></div>
+  <div class="stat"><dt>Média</dt><dd><span id="avg">0</span><small>km/h</small></dd></div>
+</dl>
+
+<div class="controls">
+  <button class="primary" id="toggle" type="button">Iniciar</button>
+  <button class="secondary" id="reset" type="button" disabled>Reiniciar</button>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  const $ = id => document.getElementById(id);
+  const el = {
+    status: $('status'), statusText: $('statusText'), speed: $('speed'),
+    time: $('time'), dist: $('dist'), max: $('max'), avg: $('avg'),
+    toggle: $('toggle'), reset: $('reset'), ticks: $('ticks'),
+    track: $('track'), progress: $('progress'), tip: $('tip')
+  };
+
+  // Configurações
+  const RADIUS = 160, CIRC = 2 * Math.PI * RADIUS, SWEEP = CIRC * 0.75;
+  const SCALES = [{ max: 120, major: 20 }, { max: 200, major: 40 }, { max: 300, major: 50 }];
+  const MAX_ACCURACY = 50;   // metros: fixes piores que isso são descartados
+  const MIN_SPEED = 1;       // km/h: abaixo disso é considerado parado
+  const MAX_PLAUSIBLE = 400; // km/h: descarta saltos impossíveis
+  const STALE_MS = 5000;     // sem novo fix por esse tempo, a velocidade volta a zero
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  // Estado
+  const s = {};
+  let watchId = null, wakeLock = null, scaleIndex = 0, shown = 0;
+
+  function resetState() {
+    Object.assign(s, {
+      mode: 'idle',          // idle | running | paused
+      distance: 0,           // metros
+      maxSpeed: 0,           // km/h
+      speed: 0,              // km/h (alvo)
+      elapsed: 0,            // ms acumulados
+      startedAt: 0,
+      anchor: null,          // último ponto aceito {lat, lon, t}
+      lastFixAt: 0
+    });
+  }
+  resetState();
+
+  /* ---------- Utilidades ---------- */
+  const fmt = (n, d = 0) => n.toLocaleString('pt-BR', { minimumFractionDigits: d, maximumFractionDigits: d });
+  const pad = n => String(n).padStart(2, '0');
+
+  function haversine(a, b) {
+    const R = 6371000, rad = Math.PI / 180;
+    const dLat = (b.lat - a.lat) * rad, dLon = (b.lon - a.lon) * rad;
+    const h = Math.sin(dLat / 2) ** 2 +
+      Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLon / 2) ** 2;
+    return 2 * R * Math.asin(Math.sqrt(h));
+  }
+
+  function elapsedMs() {
+    return s.elapsed + (s.mode === 'running' ? performance.now() - s.startedAt : 0);
+  }
+
+  function formatTime(ms) {
+    const t = Math.floor(ms / 1000), h = Math.floor(t / 3600), m = Math.floor(t % 3600 / 60), sec = t % 60;
+    return h > 0 ? `${h}:${pad(m)}:${pad(sec)}` : `${pad(m)}:${pad(sec)}`;
+  }
+
+  /* ---------- Status do GPS ---------- */
+  function setStatus(kind, text) {
+    el.status.dataset.kind = kind;
+    el.statusText.textContent = text;
+  }
+
+  function statusFromAccuracy(acc) {
+    if (acc <= 20) setStatus('ok', `Sinal forte, precisão ±${Math.round(acc)} m`);
+    else if (acc <= MAX_ACCURACY) setStatus('ok', `Sinal bom, precisão ±${Math.round(acc)} m`);
+    else setStatus('warn', `Sinal fraco, precisão ±${Math.round(acc)} m`);
+  }
+
+  /* ---------- Mostrador ---------- */
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const polar = (r, deg) => {
+    const a = deg * Math.PI / 180;
+    return [200 + r * Math.cos(a), 200 + r * Math.sin(a)];
+  };
+
+  function buildScale() {
+    const { max, major } = SCALES[scaleIndex], minor = major / 2;
+    el.ticks.replaceChildren();
+    for (let v = 0; v <= max + 0.001; v += minor) {
+      const isMajor = Math.abs(v % major) < 0.001;
+      const deg = 135 + (v / max) * 270;
+      const [x1, y1] = polar(140, deg), [x2, y2] = polar(isMajor ? 128 : 134, deg);
+      const line = document.createElementNS(svgNS, 'line');
+      line.setAttribute('class', 'tick' + (isMajor ? ' major' : ''));
+      Object.entries({ x1, y1, x2, y2 }).forEach(([k, val]) => line.setAttribute(k, val.toFixed(2)));
+      el.ticks.appendChild(line);
+      if (isMajor) {
+        const [tx, ty] = polar(108, deg);
+        const text = document.createElementNS(svgNS, 'text');
+        text.setAttribute('class', 'label');
+        text.setAttribute('x', tx.toFixed(2));
+        text.setAttribute('y', ty.toFixed(2));
+        text.textContent = v;
+        el.ticks.appendChild(text);
+      }
+    }
+  }
+
+  function draw() {
+    const max = SCALES[scaleIndex].max;
+    const frac = Math.min(shown / max, 1);
+    el.progress.style.strokeDasharray = `${(frac * SWEEP).toFixed(2)} ${CIRC.toFixed(2)}`;
+    const [x, y] = polar(RADIUS, 135 + frac * 270);
+    el.tip.setAttribute('cx', x.toFixed(2));
+    el.tip.setAttribute('cy', y.toFixed(2));
+    const visible = shown >= 0.5 ? 1 : 0;
+    el.progress.style.opacity = el.tip.style.opacity = visible;
+    el.speed.textContent = Math.round(shown);
+  }
+
+  // Aumenta a escala quando a velocidade se aproxima do limite do mostrador
+  function adaptScale() {
+    while (scaleIndex < SCALES.length - 1 && s.speed > SCALES[scaleIndex].max * 0.95) {
+      scaleIndex++;
+      buildScale();
+    }
+  }
+
+  function frame() {
+    const now = performance.now();
+    if (s.mode === 'running' && s.lastFixAt && now - s.lastFixAt > STALE_MS) s.speed = 0;
+    adaptScale();
+    shown = reduceMotion ? s.speed : shown + (s.speed - shown) * 0.12;
+    if (Math.abs(s.speed - shown) < 0.05) shown = s.speed;
+    draw();
+    requestAnimationFrame(frame);
+  }
+
+  /* ---------- Estatísticas ---------- */
+  function renderStats() {
+    const ms = elapsedMs(), hours = ms / 3600000, km = s.distance / 1000;
+    el.time.textContent = formatTime(ms);
+    el.dist.textContent = fmt(km, 2);
+    el.max.textContent = fmt(s.maxSpeed);
+    el.avg.textContent = fmt(hours > 0 ? km / hours : 0);
+  }
+
+  /* ---------- GPS ---------- */
+  function onPosition(pos) {
+    const { latitude: lat, longitude: lon, accuracy, speed } = pos.coords;
+    statusFromAccuracy(accuracy);
+    if (s.mode !== 'running' || accuracy > MAX_ACCURACY) return;
+
+    const point = { lat, lon, t: pos.timestamp };
+    s.lastFixAt = performance.now();
+
+    if (!s.anchor) {
+      s.anchor = point;
+      s.speed = Number.isFinite(speed) && speed != null ? speed * 3.6 : 0;
+      return;
+    }
+
+    const d = haversine(s.anchor, point);
+    const dt = (point.t - s.anchor.t) / 1000;
+    if (dt <= 0) return;
+
+    // Prefere a velocidade medida pelo receptor GPS; senão calcula por deslocamento
+    let v = typeof speed === 'number' && Number.isFinite(speed) ? speed : d / dt;
+
+    // Filtro de ruído: pequenas oscilações do sinal parado não contam como movimento
+    if (d < Math.max(3, accuracy * 0.5) && v < 1.4) {
+      s.speed = 0;
+      return;
+    }
+
+    let kmh = v * 3.6;
+    if (kmh > MAX_PLAUSIBLE) return;
+    if (kmh < MIN_SPEED) kmh = 0;
+
+    s.distance += d;
+    s.anchor = point;
+    s.speed = kmh;
+    if (kmh > s.maxSpeed) s.maxSpeed = kmh;
+  }
+
+  function onError(err) {
+    if (err.code === 1) {
+      setStatus('bad', 'Permissão de localização negada');
+      pause();
+    } else if (err.code === 2) {
+      setStatus('bad', 'Localização indisponível');
+    } else {
+      setStatus('search', 'Sem sinal, tentando de novo');
+    }
+  }
+
+  function startWatch() {
+    if (!('geolocation' in navigator)) {
+      setStatus('bad', 'GPS não suportado neste navegador');
+      return false;
+    }
+    setStatus('search', 'Buscando sinal de GPS');
+    watchId = navigator.geolocation.watchPosition(onPosition, onError, {
+      enableHighAccuracy: true, maximumAge: 0, timeout: 15000
+    });
+    return true;
+  }
+
+  function stopWatch() {
+    if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+    watchId = null;
+  }
+
+  async function keepAwake(on) {
+    try {
+      if (on && 'wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen');
+      else if (wakeLock) { await wakeLock.release(); wakeLock = null; }
+    } catch (_) { /* opcional: ignorar falhas */ }
+  }
+
+  /* ---------- Controles ---------- */
+  function updateButtons() {
+    const running = s.mode === 'running';
+    el.toggle.textContent = running ? 'Pausar' : s.mode === 'paused' ? 'Continuar' : 'Iniciar';
+    el.toggle.classList.toggle('running', running);
+    el.reset.disabled = s.mode === 'idle';
+  }
+
+  function start() {
+    if (!startWatch()) return;
+    s.mode = 'running';
+    s.startedAt = performance.now();
+    s.anchor = null;
+    s.lastFixAt = 0;
+    keepAwake(true);
+    updateButtons();
+  }
+
+  function pause() {
+    if (s.mode !== 'running') return;
+    s.elapsed += performance.now() - s.startedAt;
+    s.mode = 'paused';
+    s.speed = 0;
+    s.anchor = null;
+    stopWatch();
+    keepAwake(false);
+    if (el.status.dataset.kind !== 'bad') setStatus('off', 'GPS em pausa');
+    updateButtons();
+    renderStats();
+  }
+
+  function reset() {
+    stopWatch();
+    keepAwake(false);
+    resetState();
+    setStatus('off', 'GPS desligado');
+    updateButtons();
+    renderStats();
+  }
+
+  el.toggle.addEventListener('click', () => (s.mode === 'running' ? pause() : start()));
+  el.reset.addEventListener('click', reset);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && s.mode === 'running') keepAwake(true);
+  });
+
+  /* ---------- Início ---------- */
+  el.track.style.strokeDasharray = `${SWEEP.toFixed(2)} ${CIRC.toFixed(2)}`;
+  buildScale();
+  renderStats();
+  setInterval(renderStats, 250);
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
